@@ -4,6 +4,7 @@
 
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <esp_system.h>
 
 // HID service and characteristic UUIDs
 static NimBLEUUID hidServiceUUID("1812");
@@ -723,7 +724,10 @@ void bleSetup() {
   // crashes on the next encrypted reconnect. We wipe stored bonds here at startup and
   // then never delete them again this session (see bleConnectTask) — so the fresh bond
   // from the first connect is reused for fast, reliable in-session reconnects.
-  {
+  // A deep-sleep wake or a software restart (switching back from CrossInk) is a clean
+  // shutdown: keep the bonds so the keyboard reconnects encrypted instead of re-pairing.
+  const esp_reset_reason_t resetReason = esp_reset_reason();
+  if (resetReason != ESP_RST_DEEPSLEEP && resetReason != ESP_RST_SW) {
     int n = nvs_loadCount();
     for (int i = 0; i < n; i++) {
       std::string a = nvs_loadAddr(i);
