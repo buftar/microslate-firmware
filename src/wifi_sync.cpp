@@ -484,6 +484,11 @@ static void handleFileDownload() {
   }
 
   String filename = uri.substring(7);
+  // Only a file directly in /notes: "/notes/../microslate/wifi.json" would hand out saved Wi-Fi passwords.
+  if (filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0 || filename.indexOf("..") >= 0) {
+    server->send(400, "text/plain", "Bad request");
+    return;
+  }
   char path[320];
   snprintf(path, sizeof(path), "/notes/%s", filename.c_str());
 
