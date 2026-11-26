@@ -5,8 +5,6 @@
 #include <esp_pm.h>
 #include <esp_ota_ops.h>
 #include <esp_app_format.h>
-#include <esp_rom_crc.h>
-#include <esp_spi_flash.h>
 #include <esp_task_wdt.h>
 #include <Preferences.h>
 #include "sd_backup.h"
@@ -135,8 +133,6 @@ static void detectOtaApps() {
 }
 
 // Switch to another OTA app by index into otaApps[]. Non-static so input_handler can call it.
-// Uses raw otadata writes (not esp_ota_set_boot_partition) for belt-and-braces against
-// the X3 image-verify bug that bogusly rejects valid images.
 void switchToOtaApp(int index) {
   if (index < 0 || index >= otaAppCount) return;
   int subtype = otaApps[index].partitionSubtype;
@@ -151,78 +147,13 @@ void switchToOtaApp(int index) {
   if (editorHasUnsavedChanges()) saveCurrentFile(false);  // the restart below drops the RAM buffer
   bleReleaseKeyboard();
 
-  // Raw otadata switch (ported from CrossInk's ota_boot::switchTo, src/network/OtaBootSwitch.cpp).
-  // shortcut: hand copy without CrossInk's host test (this IDF 4.4 tree has no test harness); keep in sync
-  // with CrossInk by hand, and share the file if this branch moves to IDF 5 / upstream v3.
-  // esp_ota_set_boot_partition() wraps esp_image_verify which is unreliable on X3 silicon
-  // (bogus efuse-blk-rev errors on valid images). Write otadata directly.
-  //
-  // otadata layout: two esp_ota_select_entry_t, one per 4 KB flash sector.
-  // The bootloader boots the OTA slot indicated by the entry with the highest
-  // valid (CRC-checked) ota_seq: partition index = (ota_seq - 1) % OTA_SLOT_COUNT.
-  const esp_partition_t* otaData = esp_partition_find_first(
-      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
-  if (!otaData || otaData->size < 2 * SPI_FLASH_SEC_SIZE) {
-    DBG_PRINTF("[OTA] otadata partition missing or too small\n");
+  // esp_ota_set_boot_partition() verifies the image first. The bogus efuse-blk-rev rejection that
+  // made CrossInk write otadata by hand is in CrossInk's IDF 5 runtime; this build is IDF 4.4.
+  const esp_err_t err = esp_ota_set_boot_partition(target);
+  if (err != ESP_OK) {
+    DBG_PRINTF("[OTA] esp_ota_set_boot_partition failed: %s\n", esp_err_to_name(err));
     return;
   }
-
-  struct OtaSelectEntry {           // mirrors esp_ota_select_entry_t
-    uint32_t ota_seq;
-    uint8_t seq_label[20];
-    uint32_t ota_state;
-    uint32_t crc;                   // CRC32 of ota_seq only
-  };
-  constexpr uint32_t OTA_IMG_NEW = 0x0;
-  constexpr uint32_t OTA_IMG_INVALID = 0x3;
-  constexpr uint32_t OTA_IMG_ABORTED = 0x4;
-  auto seqCrc = [](uint32_t seq) {
-    return esp_rom_crc32_le(UINT32_MAX, reinterpret_cast<const uint8_t*>(&seq), sizeof(seq));
-  };
-
-  OtaSelectEntry slots[2] = {};
-  if (esp_partition_read(otaData, 0, &slots[0], sizeof(OtaSelectEntry)) != ESP_OK ||
-      esp_partition_read(otaData, SPI_FLASH_SEC_SIZE, &slots[1], sizeof(OtaSelectEntry)) != ESP_OK) {
-    DBG_PRINTF("[OTA] otadata read failed\n");
-    return;
-  }
-
-  // Find the currently-active entry: valid CRC, highest seq, not INVALID/ABORTED.
-  int activeIdx = -1;
-  uint32_t activeSeq = 0;
-  for (int i = 0; i < 2; i++) {
-    if (slots[i].ota_seq == 0xFFFFFFFFu) continue;
-    if (slots[i].crc != seqCrc(slots[i].ota_seq)) continue;
-    if (slots[i].ota_state == OTA_IMG_INVALID || slots[i].ota_state == OTA_IMG_ABORTED) continue;
-    if (activeIdx < 0 || slots[i].ota_seq > activeSeq) {
-      activeIdx = i;
-      activeSeq = slots[i].ota_seq;
-    }
-  }
-
-  // Smallest seq > activeSeq that selects the destination slot (2 OTA partitions).
-  uint32_t destOtaIdx = static_cast<uint32_t>(target->subtype) -
-                        static_cast<uint32_t>(ESP_PARTITION_SUBTYPE_APP_OTA_0);
-  uint32_t newSeq = activeSeq + 1;
-  while (((newSeq - 1u) % 2u) != (destOtaIdx % 2u)) newSeq++;
-
-  OtaSelectEntry next = {};
-  next.ota_seq = newSeq;
-  memset(next.seq_label, 0xFF, sizeof(next.seq_label));
-  next.ota_state = OTA_IMG_NEW;
-  next.crc = seqCrc(next.ota_seq);
-
-  // Write to the entry the bootloader is NOT currently honoring, so the higher seq wins.
-  int writeSlot = (activeIdx == 0) ? 1 : 0;
-  size_t writeOff = static_cast<size_t>(writeSlot) * SPI_FLASH_SEC_SIZE;
-  if (esp_partition_erase_range(otaData, writeOff, SPI_FLASH_SEC_SIZE) != ESP_OK ||
-      esp_partition_write(otaData, writeOff, &next, sizeof(next)) != ESP_OK) {
-    DBG_PRINTF("[OTA] otadata erase/write failed (slot %d)\n", writeSlot);
-    return;
-  }
-  DBG_PRINTF("[OTA] otadata slot %d <- seq %u (boots %s)\n", writeSlot,
-             static_cast<unsigned>(newSeq), target->label);
-
   esp_restart();
 }
 
