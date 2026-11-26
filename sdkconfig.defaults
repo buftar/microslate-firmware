@@ -41,3 +41,6 @@ CONFIG_ESP_PHY_MAC_BB_PD=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
 CONFIG_ESP_TASK_WDT_PANIC=y
 
+
+# MicroSlate stores up to 4 keyboards (MAX_PAIRED_KEYBOARDS); bonds now survive sleep, so keep 4 bonds.
+CONFIG_BT_NIMBLE_MAX_BONDS=4

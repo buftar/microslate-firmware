@@ -109,54 +109,10 @@ static void addSyncLogEntry(const char* fmt, const char* filename) {
 }
 
 // =========================================================================
-// SD card backup for WiFi credentials
-// =========================================================================
-
-static constexpr char WIFI_BACKUP_PATH[] = "/microslate/wifi.json";
-
-static void writeWifiBackup() {
-    static char buf[512];
-    int count = wifiPrefs.getInt("wifi_count", 0);
-    snprintf(buf, sizeof(buf), "{\"count\":%d", count);
-    for (int i = 0; i < count && i < MAX_SAVED_NETWORKS; i++) {
-        char sKey[16], pKey[16];
-        snprintf(sKey, sizeof(sKey), "wifi_ssid_%d", i);
-        snprintf(pKey, sizeof(pKey), "wifi_pass_%d", i);
-        String ssid = wifiPrefs.getString(sKey, "");
-        String pass = wifiPrefs.getString(pKey, "");
-        char tmp[16];
-        snprintf(tmp, sizeof(tmp), ",\"s%d\":\"", i);  strncat(buf, tmp, sizeof(buf) - strlen(buf) - 1);
-        jsonAppendStr(buf, sizeof(buf), ssid.c_str());  strncat(buf, "\"", sizeof(buf) - strlen(buf) - 1);
-        snprintf(tmp, sizeof(tmp), ",\"p%d\":\"", i);  strncat(buf, tmp, sizeof(buf) - strlen(buf) - 1);
-        jsonAppendStr(buf, sizeof(buf), pass.c_str());  strncat(buf, "\"", sizeof(buf) - strlen(buf) - 1);
-    }
-    strncat(buf, "}", sizeof(buf) - strlen(buf) - 1);
-    if (!SdMan.exists("/microslate")) SdMan.mkdir("/microslate");
-    sdWriteFile(WIFI_BACKUP_PATH, buf);
-}
-
-static void restoreWifiBackup() {
-    static char buf[512];
-    if (!sdReadFile(WIFI_BACKUP_PATH, buf, sizeof(buf))) return;
-    int count = jsonGetInt(buf, "count");
-    if (count <= 0) return;
-    for (int i = 0; i < count && i < MAX_SAVED_NETWORKS; i++) {
-        char sKey[16], pKey[16], sNvs[16], pNvs[16];
-        snprintf(sKey, sizeof(sKey), "s%d", i);
-        snprintf(pKey, sizeof(pKey), "p%d", i);
-        snprintf(sNvs, sizeof(sNvs), "wifi_ssid_%d", i);
-        snprintf(pNvs, sizeof(pNvs), "wifi_pass_%d", i);
-        char ssid[64] = "", pass[128] = "";
-        jsonGetStr(buf, sKey, ssid, sizeof(ssid));
-        jsonGetStr(buf, pKey, pass, sizeof(pass));
-        if (ssid[0]) {
-            wifiPrefs.putString(sNvs, ssid);
-            wifiPrefs.putString(pNvs, pass);
-        }
-    }
-    wifiPrefs.putInt("wifi_count", count);
-    DBG_PRINTF("[SYNC] Restored %d WiFi credential(s) from SD backup\n", count);
-}
+// Wi-Fi credentials live only in NVS. Earlier builds also copied them, passwords in
+// plain text, to /microslate/wifi.json on the SD card; wifiSyncStart() deletes that file.
+// After an NVS wipe (full-flash erase) the networks are entered again once.
+static constexpr char OLD_WIFI_BACKUP_PATH[] = "/microslate/wifi.json";
 
 // =========================================================================
 // NVS credential storage
@@ -221,7 +177,6 @@ static void saveCredential(const char* ssid, const char* pass) {
   if (count < MAX_SAVED_NETWORKS) {
     wifiPrefs.putInt("wifi_count", count + 1);
   }
-  writeWifiBackup();
 }
 
 static void forgetCredential(const char* ssid) {
@@ -249,7 +204,6 @@ static void forgetCredential(const char* ssid) {
       wifiPrefs.remove(lastS);
       wifiPrefs.remove(lastP);
       wifiPrefs.putInt("wifi_count", count - 1);
-      writeWifiBackup();
       return;
     }
   }
@@ -484,7 +438,7 @@ static void handleFileDownload() {
   }
 
   String filename = uri.substring(7);
-  // Only a file directly in /notes: "/notes/../microslate/wifi.json" would hand out saved Wi-Fi passwords.
+  // Only a file directly in /notes: "/notes/../<anything>" would hand out any file on the SD card.
   if (filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0 || filename.indexOf("..") >= 0) {
     server->send(400, "text/plain", "Bad request");
     return;
@@ -695,7 +649,7 @@ void wifiSyncStart() {
   if (syncActive) return;
   syncActive = true;
   wifiPrefs.begin("wifi_creds", false);
-  if (!wifiPrefs.isKey("wifi_count")) restoreWifiBackup();
+  if (SdMan.exists(OLD_WIFI_BACKUP_PATH)) SdMan.remove(OLD_WIFI_BACKUP_PATH);
   resetSyncTracking();
 
   beginScan();

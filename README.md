@@ -35,7 +35,7 @@ A dedicated writing firmware for the **Xteink X4** e-paper device. Pairs with an
 - **WiFi Sync** — one-button backup of all notes to your PC over WiFi. Saves network credentials for instant reconnect. Read-only server — nothing on the device can be modified over the network
 - **Standalone Build** — all libraries are bundled in the repo; no sibling projects required
 - **Dual-Boot** — optional combined firmware that includes CrossPoint (an e-reader) in a second OTA slot. A "CrossPoint" entry appears in the main menu; selecting it reboots into the reader. CrossPoint gains a reciprocal "MicroSlate" entry. Both apps work normally when flashed standalone.
-- **Settings Backup** — BLE pairing info, WiFi credentials, and UI preferences are backed up to the SD card as JSON files. They are silently restored after a firmware flash so you don't need to re-pair your keyboard or re-enter WiFi passwords.
+- **Settings Backup** — BLE pairing info and UI preferences are backed up to the SD card as JSON files and silently restored after a firmware flash, so you don't need to re-pair your keyboard. WiFi passwords stay on the device only (X3 fork: no plain-text copy on the SD card), so re-enter them once after a full-flash erase.
 
 ## Hardware Requirements
 
