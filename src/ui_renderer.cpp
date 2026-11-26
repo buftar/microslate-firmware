@@ -1010,11 +1010,16 @@ void drawSyncScreen(GfxRenderer& renderer, HalGPIO& gpio) {
       // Password field box
       renderer.drawRect(15, 62, sw - 30, 30, tc);
 
-      // Show dots for password characters (privacy)
+      // Stars by default (privacy); Tab shows the typed text to check it
       int pLen = getPasswordLen();
       char dots[64];
-      for (int i = 0; i < pLen; i++) dots[i] = '*';
-      dots[pLen] = '\0';
+      if (isPasswordShown()) {
+        strncpy(dots, getPasswordBuffer(), sizeof(dots) - 1);
+        dots[sizeof(dots) - 1] = '\0';
+      } else {
+        for (int i = 0; i < pLen; i++) dots[i] = '*';
+        dots[pLen] = '\0';
+      }
       drawClippedText(renderer, FONT_UI, 20, 66, dots, sw - 50, tc);
 
       // Cursor
@@ -1027,7 +1032,8 @@ void drawSyncScreen(GfxRenderer& renderer, HalGPIO& gpio) {
         renderer.fillRect(cursorX, 66, cursorW, cursorH, tc);
 
       drawClippedText(renderer, FONT_SMALL, 20, 104, "Password input uses US QWERTY", sw - 40, tc);
-      drawClippedText(renderer, FONT_SMALL, 20, 122, "Enter: Connect   Esc: Cancel", 0, tc);
+      drawClippedText(renderer, FONT_SMALL, 20, 122, isPasswordShown() ? "Enter: Connect  Tab: Hide  Esc: Cancel"
+                                                                   : "Enter: Connect  Tab: Show  Esc: Cancel", 0, tc);
       break;
     }
 
@@ -1108,7 +1114,7 @@ void drawSyncScreen(GfxRenderer& renderer, HalGPIO& gpio) {
     }
 
     case SyncState::CONNECT_FAILED: {
-      drawClippedText(renderer, FONT_UI, 20, 80, "Connection failed", sw - 40, tc);
+      drawClippedText(renderer, FONT_UI, 20, 80, getSyncStatusText(), sw - 40, tc);  // says why it failed
       drawClippedText(renderer, FONT_SMALL, 20, 110, "Enter: Retry   Esc: Back", 0, tc);
       break;
     }
@@ -1124,6 +1130,7 @@ void drawSyncScreen(GfxRenderer& renderer, HalGPIO& gpio) {
 
     case SyncState::FORGET_PROMPT: {
       drawClippedText(renderer, FONT_UI, 20, 80, "Saved password failed", sw - 40, tc);
+      drawClippedText(renderer, FONT_SMALL, 20, 100, getSyncStatusText(), sw - 40, tc);  // why
       drawClippedText(renderer, FONT_SMALL, 20, 120, "Forget saved password?", 0, tc, EpdFontFamily::BOLD);
       drawClippedText(renderer, FONT_SMALL, 20, 145, "Enter/Up: Yes   Down/Esc: No", 0, tc);
       break;

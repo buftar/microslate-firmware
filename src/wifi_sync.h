@@ -31,6 +31,7 @@ bool isNetworkSaved(int i);
 int  getSelectedNetwork();
 const char* getPasswordBuffer();
 int  getPasswordLen();
+bool isPasswordShown();
 const char* getSyncStatusText();
 
 // Sync progress

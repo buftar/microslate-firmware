@@ -34,6 +34,7 @@ static int selectedNet = 0;
 static constexpr int MAX_PASSWORD_LEN = 63;
 static char passwordBuf[MAX_PASSWORD_LEN + 1] = "";
 static int  passwordLen = 0;
+static bool passwordShown = false;  // Tab toggles; hidden again for each new entry
 
 // --- NVS credential storage ---
 static Preferences wifiPrefs;
@@ -113,6 +114,39 @@ static void addSyncLogEntry(const char* fmt, const char* filename) {
 // plain text, to /microslate/wifi.json on the SD card; wifiSyncStart() deletes that file.
 // After an NVS wipe (full-flash erase) the networks are entered again once.
 static constexpr char OLD_WIFI_BACKUP_PATH[] = "/microslate/wifi.json";
+
+// One-time import, typed on a computer: /microslate/wifi-import.txt holds the network name on one
+// line and its password on the next (more pairs may follow). Saved to NVS, then the file is deleted.
+static constexpr char WIFI_IMPORT_PATH[] = "/microslate/wifi-import.txt";
+
+// Ends the line at p (LF or CRLF) and returns the start of the next one. Spaces are kept: they can
+// be part of a password.
+static char* cutLine(char* p) {
+  while (*p && *p != '\n' && *p != '\r') p++;
+  if (*p == '\r') *p++ = '\0';
+  if (*p == '\n') *p++ = '\0';
+  return p;
+}
+
+static void importWifiFile() {
+  static char buf[512];
+  if (!sdReadFile(WIFI_IMPORT_PATH, buf, sizeof(buf))) return;
+  char* p = buf;
+  if ((uint8_t)p[0] == 0xEF && (uint8_t)p[1] == 0xBB && (uint8_t)p[2] == 0xBF) p += 3;  // UTF-8 BOM from some editors
+  int imported = 0;
+  while (*p) {
+    char* ssid = p;
+    p = cutLine(p);
+    if (!*ssid) continue;  // blank line
+    char* pass = p;
+    p = cutLine(p);
+    if (strlen(ssid) > 32 || strlen(pass) > MAX_PASSWORD_LEN) continue;
+    saveCredential(ssid, pass);
+    imported++;
+  }
+  SdMan.remove(WIFI_IMPORT_PATH);
+  DBG_PRINTF("[SYNC] Imported %d network(s) from %s\n", imported, WIFI_IMPORT_PATH);
+}
 
 // =========================================================================
 // NVS credential storage
@@ -311,7 +345,20 @@ static void processScanResults() {
 // Connection
 // =========================================================================
 
+// Last station disconnect reason from the Wi-Fi driver, so a failed connect can say why.
+static volatile uint8_t lastDisconnectReason = 0;
+
 static void beginConnect(const char* ssid, const char* pass) {
+  static bool reasonHandlerAdded = false;
+  if (!reasonHandlerAdded) {
+    reasonHandlerAdded = true;
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+      // ASSOC_LEAVE is our own WiFi.disconnect(); keep the reason the router or driver gave.
+      if (info.wifi_sta_disconnected.reason != WIFI_REASON_ASSOC_LEAVE)
+        lastDisconnectReason = info.wifi_sta_disconnected.reason;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
+  lastDisconnectReason = 0;
   strncpy(connectingSSID, ssid, 32);
   connectingSSID[32] = '\0';
   syncState = SyncState::CONNECTING;
@@ -370,7 +417,22 @@ static void pollConnection() {
 
   if (millis() - connectStartMs > 25000) {
     WiFi.disconnect(true);
-    strcpy(statusText, "Connection failed");
+    switch (lastDisconnectReason) {
+      case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+      case WIFI_REASON_HANDSHAKE_TIMEOUT:
+      case WIFI_REASON_AUTH_FAIL:
+        strcpy(statusText, "Failed: wrong password?");
+        break;
+      case WIFI_REASON_NO_AP_FOUND:
+        strcpy(statusText, "Failed: network not found");
+        break;
+      case 0:
+        strcpy(statusText, "Failed: no reply (timeout)");
+        break;
+      default:
+        snprintf(statusText, sizeof(statusText), "Connection failed (reason %u)", (unsigned)lastDisconnectReason);
+        break;
+    }
 
     if (usedSavedPassword) {
       syncState = SyncState::FORGET_PROMPT;
@@ -546,6 +608,7 @@ void syncHandleKey(uint8_t keyCode, uint8_t modifiers) {
           autoConnectAttempted = false;
           passwordBuf[0] = '\0';
           passwordLen = 0;
+          passwordShown = false;
           syncState = SyncState::PASSWORD_ENTRY;
           screenDirty = true;
         }
@@ -561,6 +624,9 @@ void syncHandleKey(uint8_t keyCode, uint8_t modifiers) {
         }
       } else if (keyCode == HID_KEY_ESCAPE) {
         syncState = SyncState::NETWORK_LIST;
+        screenDirty = true;
+      } else if (keyCode == HID_KEY_TAB) {
+        passwordShown = !passwordShown;
         screenDirty = true;
       } else if (keyCode == HID_KEY_BACKSPACE) {
         if (passwordLen > 0) {
@@ -650,6 +716,7 @@ void wifiSyncStart() {
   syncActive = true;
   wifiPrefs.begin("wifi_creds", false);
   if (SdMan.exists(OLD_WIFI_BACKUP_PATH)) SdMan.remove(OLD_WIFI_BACKUP_PATH);
+  importWifiFile();
   resetSyncTracking();
 
   beginScan();
@@ -760,6 +827,10 @@ const char* getPasswordBuffer() {
 
 int getPasswordLen() {
   return passwordLen;
+}
+
+bool isPasswordShown() {
+  return passwordShown;
 }
 
 const char* getSyncStatusText() {
