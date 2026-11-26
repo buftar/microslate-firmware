@@ -148,6 +148,7 @@ void switchToOtaApp(int index) {
     return;
   }
   DBG_PRINTF("[OTA] Switching to \"%s\" (subtype %d)...\n", otaApps[index].name, subtype);
+  if (editorHasUnsavedChanges()) saveCurrentFile(false);  // the restart below drops the RAM buffer
 
   // Raw otadata switch (ported from CrossInk's ota_boot::switchTo, src/network/OtaBootSwitch.cpp).
   // shortcut: hand copy without CrossInk's host test (this IDF 4.4 tree has no test harness); keep in sync
@@ -384,13 +385,14 @@ void enterDeepSleep(SleepReason reason) {
   // the power button to be released) blocks intentionally and must not trip the WDT.
   esp_task_wdt_delete(NULL);
 
-  // Render the sleep screen before entering deep sleep
-  renderSleepScreen();
-
-  // Save any unsaved work
-  if (currentState == UIState::TEXT_EDITOR && editorHasUnsavedChanges()) {
+  // Save first, from any screen (e.g. the Ctrl+N title screen keeps the note open):
+  // the full sleep-screen refresh below draws enough current to brown out a low battery.
+  if (editorHasUnsavedChanges()) {
     saveCurrentFile();
   }
+
+  // Render the sleep screen before entering deep sleep
+  renderSleepScreen();
 
   display.deepSleep();     // Power down display first
   gpio.startDeepSleep();   // Waits for power button release, then sleeps
@@ -446,7 +448,7 @@ static void processPhysicalButtons() {
     if (!sleepTriggered && duration > 50 && duration < 1000) {
       // Short press - go to main menu (except when already there)
       if (currentState != UIState::MAIN_MENU) {
-        if (currentState == UIState::TEXT_EDITOR && editorHasUnsavedChanges()) {
+        if (editorHasUnsavedChanges()) {
           saveCurrentFile();
         }
         currentState = UIState::MAIN_MENU;
@@ -470,7 +472,7 @@ static void processPhysicalButtons() {
     if (millis() - backPressStart > 5000) {
       restartTriggered = true;
       DBG_PRINTLN("BACK held for 5s — restarting device...");
-      if (currentState == UIState::TEXT_EDITOR && editorHasUnsavedChanges()) {
+      if (editorHasUnsavedChanges()) {
         saveCurrentFile();
       }
       delay(100);
@@ -768,9 +770,7 @@ void loop() {
   // - Saves after 10s of no keystrokes (catches natural pauses between sentences)
   // - Hard cap every 2min during continuous typing (never lose more than 2min of work)
   static unsigned long lastAutoSaveMs = 0;
-  if (currentState == UIState::TEXT_EDITOR
-      && editorHasUnsavedChanges()
-      && editorGetCurrentFile()[0] != '\0') {
+  if (currentState == UIState::TEXT_EDITOR && editorHasUnsavedChanges()) {
     unsigned long now = millis();
     bool idleTrigger = (now - lastInputTime) > AUTO_SAVE_IDLE_MS
                     && (now - lastAutoSaveMs) > AUTO_SAVE_IDLE_MS;

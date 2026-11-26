@@ -239,6 +239,12 @@ void loadFile(const char* filename) {
     DBG_PRINTF("Could not open: %s\n", path);
     return;
   }
+  // Opening a note that does not fit would truncate it, and the next save would write the cut copy back.
+  if (file.size() >= TEXT_BUFFER_SIZE) {
+    DBG_PRINTF("Too large to open (%u bytes, max %u): %s\n", (unsigned)file.size(), (unsigned)(TEXT_BUFFER_SIZE - 1), path);
+    file.close();
+    return;
+  }
 
   char* buf = editorGetBuffer();
   int readResult = file.read(buf, TEXT_BUFFER_SIZE - 1);
@@ -261,8 +267,15 @@ void loadFile(const char* filename) {
 }
 
 void saveCurrentFile(bool refreshList) {
+  // A new note whose title prompt was cancelled has no filename yet: name it from its title
+  // instead of dropping it. An empty new note has nothing to keep.
+  if (editorGetCurrentFile()[0] == '\0') {
+    if (editorGetLength() == 0) return;
+    char newName[MAX_FILENAME_LEN];
+    deriveUniqueFilename(editorGetCurrentTitle(), newName, MAX_FILENAME_LEN);
+    editorSetCurrentFile(newName);
+  }
   const char* filename = editorGetCurrentFile();
-  if (filename[0] == '\0') return;
 
   char path[320], tmpPath[336], bakPath[336];
   snprintf(path, sizeof(path), "/notes/%s", filename);
