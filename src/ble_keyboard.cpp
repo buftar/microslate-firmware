@@ -746,6 +746,9 @@ void bleSetup() {
     keyboardAddress = nvs_loadAddr(lastKb);
     keyboardAddressType = nvs_loadType(lastKb);
     lastReconnectAttempt = millis();
+    // After deep sleep or an app switch bleReleaseKeyboard() already closed the old link, so try now
+    // instead of waiting out its supervision timeout.
+    if (resetReason == ESP_RST_DEEPSLEEP || resetReason == ESP_RST_SW) lastReconnectAttempt -= reconnectDelay;
     DBG_PRINTF("[BLE] Will reconnect to: %s (in %lums, %d paired total)\n",
                keyboardAddress.c_str(), reconnectDelay, pairedCount);
   } else {
@@ -931,6 +934,17 @@ void disconnectCurrentDevice() {
   memset(lastReport, 0, 8);
   lastReconnectAttempt = millis();
   keyboardAddress = "";
+}
+
+// A link dropped by deep sleep or a restart leaves the keyboard unaware the host is gone; the
+// next wake then saw up to ~50 s of failed reconnects. Disconnecting first frees it at once.
+void bleReleaseKeyboard() {
+  autoReconnectEnabled = false;
+  connectToKeyboard = false;
+  if (pClient && pClient->isConnected()) {
+    pClient->disconnect();
+    for (int i = 0; i < 20 && pClient->isConnected(); i++) delay(50);  // up to 1 s for the link to close
+  }
 }
 
 std::string getCurrentDeviceAddress() {

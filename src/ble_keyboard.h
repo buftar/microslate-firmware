@@ -39,6 +39,8 @@ int getDiscoveredDeviceCount();
 BleDeviceInfo* getDiscoveredDevices();
 void connectToDevice(int deviceIndex);
 void disconnectCurrentDevice();
+// Close the keyboard link before deep sleep or an app switch (the restart drops the radio otherwise).
+void bleReleaseKeyboard();
 std::string getCurrentDeviceAddress();
 
 // Global flag to control auto-reconnect behavior

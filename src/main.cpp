@@ -149,6 +149,7 @@ void switchToOtaApp(int index) {
   }
   DBG_PRINTF("[OTA] Switching to \"%s\" (subtype %d)...\n", otaApps[index].name, subtype);
   if (editorHasUnsavedChanges()) saveCurrentFile(false);  // the restart below drops the RAM buffer
+  bleReleaseKeyboard();
 
   // Raw otadata switch (ported from CrossInk's ota_boot::switchTo, src/network/OtaBootSwitch.cpp).
   // shortcut: hand copy without CrossInk's host test (this IDF 4.4 tree has no test harness); keep in sync
@@ -390,6 +391,7 @@ void enterDeepSleep(SleepReason reason) {
   if (editorHasUnsavedChanges()) {
     saveCurrentFile();
   }
+  bleReleaseKeyboard();
 
   // Render the sleep screen before entering deep sleep
   renderSleepScreen();
@@ -475,6 +477,7 @@ static void processPhysicalButtons() {
       if (editorHasUnsavedChanges()) {
         saveCurrentFile();
       }
+      bleReleaseKeyboard();
       delay(100);
       ESP.restart();
     }
