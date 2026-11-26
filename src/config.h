@@ -198,7 +198,7 @@ inline bool isAltGr(uint8_t mod) {
   #define DBG_PRINTLN(s)
   #define DBG_PRINT(s)
 #else
-  #define DBG_INIT()            Serial.begin(115200)
+  #define DBG_INIT()            do { Serial.begin(115200); Serial.setTxTimeoutMs(0); } while (0)  // drop, never block, when no host reads
   #define DBG_PRINTF(fmt, ...)  Serial.printf(fmt, ##__VA_ARGS__)
   #define DBG_PRINTLN(s)        Serial.println(s)
   #define DBG_PRINT(s)          Serial.print(s)

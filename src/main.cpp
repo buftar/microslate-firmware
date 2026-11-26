@@ -270,6 +270,7 @@ static void updateScreen() {
 void setup() {
   DBG_INIT();
   DBG_PRINTLN("MicroSlate starting...");
+  DBG_PRINTF("[BOOT] reset reason %d (8=deep sleep, 3=sw, 1=power-on)\n", (int)esp_reset_reason());
 
   setCpuFrequencyMhz(160);
 
@@ -727,6 +728,11 @@ void renderSleepScreen() {
 }
 
 void loop() {
+  // [STALL] probe (logging build): section times and the gap between loop passes.
+  static unsigned long probePrevStart = 0;
+  const unsigned long probeStart = millis();
+  const unsigned long probeGap = probePrevStart ? probeStart - probePrevStart : 0;
+  probePrevStart = probeStart;
   // Feed the hardware watchdog every iteration. If the loop ever wedges for >30s
   // this stops firing and the chip reboots cleanly instead of freezing.
   esp_task_wdt_reset();
@@ -753,6 +759,7 @@ void loop() {
 
   // Process BLE (connection handling, scan completion detection)
   bleLoop();
+  const unsigned long probeBle = millis();
 
   // Process WiFi sync HTTP clients when active
   if (isWifiSyncActive()) wifiSyncLoop();
@@ -760,6 +767,7 @@ void loop() {
   // CRITICAL: Process buttons BEFORE checking wasAnyPressed() to avoid consuming button states
   processPhysicalButtons();
   int inputEventsProcessed = processAllInput(); // Assuming this returns number of events processed
+  const unsigned long probeInput = millis();
 
   // Register activity AFTER button processing (don't consume button states prematurely)
   static unsigned long lastInputTime = 0;
@@ -806,6 +814,7 @@ void loop() {
   if (screenDirty && !renderer.isRefreshing()) {
     updateScreen();
   }
+  const unsigned long probeRender = millis();
 
   // Persist UI settings to NVS when they change (NVS write only on change, not every loop)
   static Orientation lastSavedOrientation = currentOrientation;
@@ -844,6 +853,22 @@ void loop() {
   // Check for idle timeout (skip while WiFi sync is active)
   if (!isWifiSyncActive() && millis() - lastActivityTime > IDLE_TIMEOUT) {
     enterDeepSleep(SleepReason::IDLE_TIMEOUT);
+  }
+
+  {
+    const unsigned long body = millis() - probeStart;
+    static unsigned long lastBeat = 0;
+    if (body > 500 || probeGap > 1500) {
+      DBG_PRINTF("[STALL] t=%lu gap=%lu body=%lu ble=%lu input=%lu render=%lu state=%d kb=%d scan=%d refreshing=%d heap=%u maxblk=%u\n",
+                 probeStart, probeGap, body, probeBle - probeStart, probeInput - probeBle, probeRender - probeInput,
+                 (int)currentState, (int)isKeyboardConnected(), (int)isDeviceScanning(), (int)renderer.isRefreshing(),
+                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    }
+    if (probeStart - lastBeat > 10000) {
+      lastBeat = probeStart;
+      DBG_PRINTF("[BEAT] t=%lu state=%d kb=%d refreshing=%d heap=%u\n", probeStart, (int)currentState,
+                 (int)isKeyboardConnected(), (int)renderer.isRefreshing(), (unsigned)ESP.getFreeHeap());
+    }
   }
 
   // Adaptive delay with recently-active window for button responsiveness.
